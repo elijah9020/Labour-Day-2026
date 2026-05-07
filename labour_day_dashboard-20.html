@@ -374,7 +374,13 @@ body.portrait .socoe-logo-img{height:8vw;max-width:35vw}
 
 .cfg-dyn-row{display:flex;align-items:center;gap:0.5vw;margin-bottom:0.6vh}
 .dyn-del-btn{background:transparent;border:1px solid var(--accent4);border-radius:2px;color:var(--accent4);font-size:1.1vh;padding:0.3vh 0.5vw;cursor:pointer;flex-shrink:0}
+.xl-import-section{background:rgba(0,212,255,0.06);border:1px dashed var(--accent);border-radius:4px;padding:1.2vh 1vw;margin-bottom:1vh}
+.xl-drop-zone{border:2px dashed var(--accent);border-radius:4px;padding:2vh 1vw;text-align:center;cursor:pointer;transition:background 0.2s;font-family:var(--font-mono);font-size:1.1vh;color:var(--text-sec)}
+.xl-drop-zone.drag-over,.xl-drop-zone:hover{background:rgba(0,212,255,0.12);color:var(--accent)}
+.xl-status{font-family:var(--font-mono);font-size:1vh;margin-top:0.7vh;min-height:1.4vh;color:var(--accent2)}
+.xl-status.error{color:var(--accent4)}
 </style>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 </head>
 <body>
 <div id="gtip"><div id="gtip-name"></div><div id="gtip-val"></div></div>
@@ -642,6 +648,27 @@ function buildCfgPanel(){
   const row=(lbl,id,val,type,extra)=>`<div class="cfg-row"><span class="cfg-label">${lbl}</span><input class="cfg-input" id="${id}" type="${type||'number'}" value="${val}" ${extra||''}/></div>`;
 
   b.innerHTML=`
+  <!-- ── EXCEL IMPORT ── -->
+  <div class="cfg-section xl-import-section">
+    <div class="cfg-section-title">📂 Import Data from Excel (.xlsx)</div>
+    <div style="font-family:var(--font-mono);font-size:0.9vh;color:var(--text-dim);margin-bottom:0.8vh">
+      Upload your Excel file — Column A = field name, Column B = value. After loading, click <b>▶ APPLY CHANGES LIVE</b>.
+      <br>Download the template first if needed.
+    </div>
+    <div class="xl-drop-zone" id="xl-drop" onclick="document.getElementById('xl-file').click()"
+         ondragover="event.preventDefault();this.classList.add('drag-over')"
+         ondragleave="this.classList.remove('drag-over')"
+         ondrop="xlHandleDrop(event)">
+      ⬆ Click to choose .xlsx file or drag &amp; drop here
+    </div>
+    <input type="file" id="xl-file" accept=".xlsx,.xls" style="display:none" onchange="xlLoadFile(this.files[0])"/>
+    <div class="xl-status" id="xl-status"></div>
+    <div style="display:flex;gap:0.5vw;margin-top:0.6vh">
+      <button onclick="xlDownloadTemplate()" style="flex:1;background:transparent;border:1px solid var(--accent);border-radius:2px;color:var(--accent);font-family:var(--font-mono);font-size:1vh;padding:0.5vh;cursor:pointer">⬇ Download Template</button>
+    </div>
+  </div>
+  <div class="cfg-divider"></div>
+
   <!-- ── OVERVIEW NUMBERS ── -->
   <div class="cfg-section"><div class="cfg-section-title">📊 Overview — Labour Market</div>
     ${row('Registered Jobseekers','ci-jt',D.overview.jobseekers_total)}
@@ -790,6 +817,165 @@ function previewFS(v){
   r.setProperty('--f-lg',b.lg*v+'vh');r.setProperty('--f-xl',b.xl*v+'vh');r.setProperty('--f-2xl',b.xl2*v+'vh');
 }
 function copyURL(url,btn){navigator.clipboard.writeText(url).then(()=>{btn.textContent='✓ Copied!';setTimeout(()=>{btn.textContent='◈ Copy URL';},2000)});}
+/* ── EXCEL IMPORT ── */
+const XL_MAP={
+  /* Overview */
+  'jobseekers_total':'ci-jt','registered_jobseekers_total':'ci-jt',
+  'jobseekers_sarawakian_pct':'ci-jsp','sarawakian_pct':'ci-jsp',
+  'active_vacancies':'ci-av',
+  'cumulative_registered_companies':'ci-crc',
+  'cumulative_vacancies_overview':'ci-cvo',
+  'genesis_approvals':'ci-ga','cumulative_approvals_overview':'ci-ga',
+  'genesis_active_employees':'ci-gae',
+  'sansols_approved_quota':'ci-sq',
+  'sansols_active_plks':'ci-sp',
+  'sansols_avg_processing_days':'ci-sapd',
+  'agencies_involved':'ci-agencies',
+  'exprt_approved_personnel':'ci-ep',
+  'exprt_active_ep':'ci-eep',
+  'safhis_active_facilities':'ci-smf',
+  'safhis_screened_workers':'ci-ssw',
+  'safhis_fit_workers':'ci-sfw',
+  /* JobSarawak */
+  'registered_companies':'ci-rc','js_registered_companies':'ci-rc',
+  'job_advertisements':'ci-ja',
+  'cumulative_vacancies':'ci-cv','js_cumulative_vacancies':'ci-cv',
+  'active_vacancies_js':'ci-avj','js_active_vacancies':'ci-avj',
+  'registered_jobseekers':'ci-rj','js_registered_jobseekers':'ci-rj',
+  'sarawakian_count':'ci-sc','jobseekers_sarawakian_count':'ci-sc',
+  'nonsarawakian_count':'ci-nc','jobseekers_nonsarawakian_count':'ci-nc',
+  'hired_jobseekers':'ci-hj',
+  'hired_sarawakian_pct':'ci-hsp',
+  /* Non-Sarawakian */
+  'cumulative_approvals':'ci-nsa','ns_cumulative_approvals':'ci-nsa',
+  'ns_sansols_approved_quota':'ci-nsq','nonsarawak_sansols_approved_quota':'ci-nsq',
+  'ns_exprt_approved_personnel':'ci-nep','nonsarawak_exprt_approved_personnel':'ci-nep',
+  'total_active_employees':'ci-nae',
+  'ns_sansols_active_plks':'ci-nsp','nonsarawak_sansols_active_plks':'ci-nsp',
+  'ns_exprt_active_ep':'ci-neep','nonsarawak_exprt_active_ep':'ci-neep',
+  /* SAFHIS */
+  'active_facilities':'ci-saf','safhis_active_facilities_detail':'ci-saf',
+  'screened_workers':'ci-ssf','safhis_screened_workers_detail':'ci-ssf',
+  'fit_workers':'ci-sff','safhis_fit_workers_detail':'ci-sff',
+  'unfit_total':'ci-suf',
+  'unfit_communicable':'ci-scom','communicable_cases':'ci-scom',
+  'unfit_noncommunicable':'ci-sncom','noncommunicable_cases':'ci-sncom',
+  'unfit_other':'ci-soth','other_conditions':'ci-soth'
+};
+
+function xlNorm(s){return String(s).toLowerCase().replace(/[\s\-\/()]+/g,'_').replace(/[^a-z0-9_]/g,'');}
+
+function xlApplyRow(key,val){
+  const norm=xlNorm(key);
+  const inputId=XL_MAP[norm]||XL_MAP[key];
+  if(inputId){
+    const el=document.getElementById(inputId);
+    if(el){el.value=val;return true;}
+  }
+  /* Also try matching against human-readable cfg-label text */
+  const labels=document.querySelectorAll('.cfg-label');
+  for(const lbl of labels){
+    if(xlNorm(lbl.textContent)===norm){
+      const inp=lbl.parentElement.querySelector('.cfg-input');
+      if(inp){inp.value=val;return true;}
+    }
+  }
+  return false;
+}
+
+function xlLoadFile(file){
+  if(!file)return;
+  if(typeof XLSX==='undefined'){xlStatus('SheetJS library not loaded — check internet connection','error');return;}
+  const status=document.getElementById('xl-status');
+  status.className='xl-status';
+  status.textContent='Reading file…';
+  const reader=new FileReader();
+  reader.onload=function(e){
+    try{
+      const wb=XLSX.read(e.target.result,{type:'array'});
+      const ws=wb.Sheets[wb.SheetNames[0]];
+      const rows=XLSX.utils.sheet_to_json(ws,{header:1,defval:''});
+      let matched=0,skipped=0;
+      rows.forEach(row=>{
+        if(!row[0]&&row[0]!==0)return;
+        const key=String(row[0]).trim();
+        const val=row[1]!==undefined&&row[1]!==''?row[1]:'';
+        if(!key||key.toLowerCase()==='field'||key.toLowerCase()==='key')return; /* skip header */
+        if(xlApplyRow(key,val))matched++;else skipped++;
+      });
+      const msg=`✓ Loaded ${matched} field${matched!==1?'s':''} from "${wb.SheetNames[0]}"${skipped?' ('+skipped+' unrecognised rows skipped)':''} — click ▶ APPLY CHANGES LIVE to update dashboard`;
+      xlStatus(msg,'');
+      document.getElementById('xl-drop').textContent='✓ '+file.name;
+    }catch(err){xlStatus('Error reading file: '+err.message,'error');}
+  };
+  reader.onerror=()=>xlStatus('Could not read file','error');
+  reader.readAsArrayBuffer(file);
+}
+
+function xlHandleDrop(e){
+  e.preventDefault();
+  document.getElementById('xl-drop').classList.remove('drag-over');
+  const file=e.dataTransfer.files[0];
+  if(file)xlLoadFile(file);
+}
+
+function xlStatus(msg,type){
+  const el=document.getElementById('xl-status');
+  if(!el)return;
+  el.className='xl-status'+(type?' '+type:'');
+  el.textContent=msg;
+}
+
+function xlDownloadTemplate(){
+  if(typeof XLSX==='undefined'){xlStatus('SheetJS library not loaded','error');return;}
+  const fields=[
+    ['Field','Value','Description'],
+    ['jobseekers_total',19567,'Overview: Total registered jobseekers'],
+    ['jobseekers_sarawakian_pct',80,'Overview: Sarawakian %'],
+    ['active_vacancies',23732,'Overview: Active vacancies'],
+    ['cumulative_registered_companies',10116,'Overview: Cumulative registered companies'],
+    ['cumulative_vacancies_overview',333567,'Overview: Cumulative vacancies'],
+    ['genesis_approvals',41647,'Overview: GENESIS cumulative approvals'],
+    ['genesis_active_employees',37334,'Overview: GENESIS active employees'],
+    ['sansols_approved_quota',40764,'Overview: SANSOLS approved quota'],
+    ['sansols_active_plks',36754,'Overview: SANSOLS active PLKS'],
+    ['sansols_avg_processing_days',54,'Overview: SANSOLS avg processing days'],
+    ['agencies_involved',17,'Overview: Agencies involved'],
+    ['exprt_approved_personnel',883,'Overview: EXPRT approved personnel'],
+    ['exprt_active_ep',580,'Overview: EXPRT active EP'],
+    ['safhis_active_facilities',133,'Overview: SAFHIS active facilities'],
+    ['safhis_screened_workers',10523,'Overview: SAFHIS screened workers'],
+    ['safhis_fit_workers',9155,'Overview: SAFHIS fit workers'],
+    ['registered_companies',1247,'JobSarawak: Registered companies'],
+    ['job_advertisements',3456,'JobSarawak: Job advertisements'],
+    ['cumulative_vacancies',331805,'JobSarawak: Cumulative vacancies'],
+    ['active_vacancies_js',12536,'JobSarawak: Active vacancies'],
+    ['registered_jobseekers',19915,'JobSarawak: Registered jobseekers'],
+    ['sarawakian_count',10108,'JobSarawak: Sarawakian count'],
+    ['nonsarawakian_count',261,'JobSarawak: Non-Sarawakian count'],
+    ['hired_jobseekers',55,'JobSarawak: Hired jobseekers'],
+    ['hired_sarawakian_pct',99,'JobSarawak: Hired Sarawakian %'],
+    ['cumulative_approvals',41337,'Non-Sarawakian: Cumulative approvals'],
+    ['ns_sansols_approved_quota',40764,'Non-Sarawakian: SANSOLS approved quota'],
+    ['ns_exprt_approved_personnel',883,'Non-Sarawakian: EXPRT approved personnel'],
+    ['total_active_employees',37334,'Non-Sarawakian: Total active employees'],
+    ['ns_sansols_active_plks',36754,'Non-Sarawakian: SANSOLS active PLKS'],
+    ['ns_exprt_active_ep',580,'Non-Sarawakian: EXPRT active EP'],
+    ['active_facilities',133,'SAFHIS: Active medical facilities'],
+    ['screened_workers',10523,'SAFHIS: Screened workers'],
+    ['fit_workers',9155,'SAFHIS: Fit workers'],
+    ['unfit_total',464,'SAFHIS: Unfit total'],
+    ['unfit_communicable',305,'SAFHIS: Communicable cases'],
+    ['unfit_noncommunicable',0,'SAFHIS: Non-communicable cases'],
+    ['unfit_other',159,'SAFHIS: Other conditions']
+  ];
+  const ws=XLSX.utils.aoa_to_sheet(fields);
+  ws['!cols']=[{wch:35},{wch:12},{wch:45}];
+  const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,'Dashboard Data',ws);
+  XLSX.writeFile(wb,'dashboard_template.xlsx');
+}
+
 function applyConfig(){
   const g=id=>document.getElementById(id);
   const n=id=>parseInt(g(id)?.value)||0;
